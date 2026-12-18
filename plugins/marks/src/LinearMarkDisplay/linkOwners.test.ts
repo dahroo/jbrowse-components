@@ -242,3 +242,58 @@ test("a far foot past its own region's edge stays on the track's assembly when a
   expect([...placed.x2Region!]).toEqual([0])
   expect(placed.x2CanonicalRefNames).toEqual(['chr1'])
 })
+
+test("a far foot on the block's own assembly stays there before another assembly's region", () => {
+  const twoAsmCanonical = (assembly: string, name: string) => {
+    if (assembly === 'Q' && name === 'chr1') {
+      return '1'
+    }
+    if (assembly === 'P' && name === '1') {
+      return 'chr1'
+    }
+    return name
+  }
+  const makeLayer = (ref: string, x2: number) => {
+    const { x2CanonicalRefNames: _names, ...layer } = payload([
+      { x: 100, x2, ref, region: 0 },
+    ]).layers[0]!
+    return layer
+  }
+
+  // Case 1: P chr1:0-4000 (own), Q 1:4000-6000 (covers x2=5000) -> stays on own region 0
+  const pastOwnEdge = withMateRegions(
+    { layers: [makeLayer('chr1', 5000)] },
+    [
+      { refName: 'chr1', start: 0, end: 4000, assemblyName: 'P', index: 0 },
+      { refName: '1', start: 4000, end: 6000, assemblyName: 'Q', index: 1 },
+    ],
+    twoAsmCanonical,
+    0,
+  ).layers[0]!
+  expect([...pastOwnEdge.x2Region!]).toEqual([0])
+
+  // Case 2: Q 1:4000-6000 precedes P chr1:4000-6000 -> picks P's region 2
+  const ownOtherRegion = withMateRegions(
+    { layers: [makeLayer('chr1', 5000)] },
+    [
+      { refName: 'chr1', start: 0, end: 4000, assemblyName: 'P', index: 0 },
+      { refName: '1', start: 4000, end: 6000, assemblyName: 'Q', index: 1 },
+      { refName: 'chr1', start: 4000, end: 6000, assemblyName: 'P', index: 2 },
+    ],
+    twoAsmCanonical,
+    0,
+  ).layers[0]!
+  expect([...ownOtherRegion.x2Region!]).toEqual([2])
+
+  // Case 3: P displays only chr2, Q displays 1, far refName is '1' (aliased to 'chr1' on P)
+  const ownAliasSpelling = withMateRegions(
+    { layers: [makeLayer('1', 5000)] },
+    [
+      { refName: 'chr2', start: 0, end: 4000, assemblyName: 'P', index: 0 },
+      { refName: '1', start: 0, end: 4000, assemblyName: 'Q', index: 1 },
+    ],
+    twoAsmCanonical,
+    0,
+  ).layers[0]!
+  expect(ownAliasSpelling.x2CanonicalRefNames).toEqual(['chr1'])
+})

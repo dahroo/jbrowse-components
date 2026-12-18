@@ -36,12 +36,13 @@ export function mateRegionsOf(
 /**
  * Each link layer's `x2Region`: the region the far foot places through, its
  * refName read through the assembly's aliases. The block's own region when it
- * holds the foot, else any displayed region that does, else the block's own
- * region when the foot is on its contig past its edge, else none. Beside it,
- * `x2CanonicalRefNames`, each far refName as a displayed region names it,
- * the block's own assembly's first, else read through the block's own
- * assembly. Once per fetch or region change, so a pan places through the
- * shader's table alone.
+ * holds the foot, else a displayed region on the block's own assembly that
+ * does, else the block's own region when the foot is on its contig past its
+ * edge, else any displayed region that holds it, else none. Beside it,
+ * `x2CanonicalRefNames`, each far refName as the block's own assembly names
+ * it (its displayed region, else its alias when it renames the name), else
+ * another displayed region's name, else the raw name. Once per fetch or
+ * region change, so a pan places through the shader's table alone.
  */
 export function withMateRegions(
   data: MarkRegionData,
@@ -84,16 +85,29 @@ export function withMateRegions(
         const onRef = candidates[x2Ref[i]!] ?? []
         const holds = (r: MateRegion) => pos >= r.start && pos < r.end
         const own = onRef.find(r => r.index === ownIndex)
-        const region = own && holds(own) ? own : (onRef.find(holds) ?? own)
+        const ownAssemblyMatch =
+          ownAssembly === undefined
+            ? undefined
+            : onRef.find(r => r.assemblyName === ownAssembly && holds(r))
+        const region =
+          own && holds(own)
+            ? own
+            : (ownAssemblyMatch ?? own ?? onRef.find(holds))
         x2Region[i] = region ? region.index : LINK_NO_REGION
       }
       const x2CanonicalRefNames = x2RefNames.map((name, ref) => {
         const found = candidates[ref] ?? []
-        return (
-          (found.find(r => r.assemblyName === ownAssembly) ?? found[0])
-            ?.refName ??
-          (ownAssembly === undefined ? name : canonical(ownAssembly, name))
-        )
+        const ownFound = found.find(r => r.assemblyName === ownAssembly)
+        if (ownFound) {
+          return ownFound.refName
+        }
+        if (ownAssembly !== undefined) {
+          const ownCanonical = canonical(ownAssembly, name)
+          if (ownCanonical !== name) {
+            return ownCanonical
+          }
+        }
+        return found[0]?.refName ?? name
       })
       return { ...layer, x2Region, x2CanonicalRefNames }
     }),
