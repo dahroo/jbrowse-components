@@ -213,3 +213,25 @@ test("the snackbar's Undo after Ctrl+Z already restored the track leaves it as i
   expect(configIds(session)).toEqual(configsBefore)
   expect(shownIds(view)).toEqual([TRACK_ID])
 })
+
+test('deleting an unread track and clicking Undo still finds the view entry', async () => {
+  const { session, view } = await getTestSession(undefined, true)
+  await view.launchTrack(TRACK_ID)
+  const trackConf = session.getTrackById(TRACK_ID)!
+  const name = String(trackConf.name ?? TRACK_ID)
+
+  expect(session.getReferring(TRACK_ID)).toHaveLength(1)
+
+  session.deleteTrackConfWithUndo(trackConf)
+  expect(view.tracks).toHaveLength(0)
+
+  clickUndo(session, `Deleted ${name}`)
+  expect(view.tracks).toHaveLength(1)
+  expect(session.getReferring(TRACK_ID)).toHaveLength(1)
+
+  // Deleting again while the restored view track entry has never been read
+  // must still dereference it instead of leaving a dangling configuration ref.
+  session.deleteTrackConf(session.getTrackById(TRACK_ID)!)
+  expect(view.tracks).toHaveLength(0)
+  expect(session.getTrackById(TRACK_ID)).toBeUndefined()
+})
