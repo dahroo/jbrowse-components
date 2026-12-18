@@ -27,6 +27,7 @@ import {
 } from '../../features/junctions/junctionClass.ts'
 import {
   junctionMotifLabel,
+  spliceMotifLabel,
   strandSign,
   strandVotes,
 } from '../../features/junctions/motif.ts'
@@ -531,7 +532,7 @@ export function formatJunctionTooltip(
           ),
           motif: junctionMotifLabel(motif, strand),
         }
-      : {}),
+      : { motif: spliceMotifLabel(motif) }),
   }
 }
 

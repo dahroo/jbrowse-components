@@ -327,9 +327,9 @@ export function joinEnds(
 // only where it is known to be none of GT-AG / GC-AG / AT-AC. An unread motif
 // counts as canonical, so `nonCanonical: 'only'` drops it: with no sequence
 // adapter every junction goes, and with one, any junction whose donor or
-// acceptor lies past the fetched reference. A junction other than a splice
-// reads no motif, so it is canonical here. The split-fraction floor asks
-// nothing of a junction with no split fraction.
+// acceptor lies past the fetched reference. Inversions, gap deletions and joins
+// between references read no motif, so they count as canonical here. The
+// split-fraction floor asks nothing of a junction with no split fraction.
 export function passesJunctionFilter(
   j: Pick<MergedJunction, 'count' | 'motif' | 'kind' | 'splitFraction'>,
   filter: JunctionFilter,

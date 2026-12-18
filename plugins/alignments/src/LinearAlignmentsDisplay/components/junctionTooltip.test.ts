@@ -248,6 +248,37 @@ describe('a splice motif the tagged strand contradicts or ties', () => {
       )
     }
   })
+
+  it('prints the motif label alone on split junctions, with no strand line', () => {
+    const plus = formatJunctionTooltip(
+      { ...junction('splitBack'), motif: 1, strand: 0 },
+      [],
+    )
+    expect(plus.motif).toBe('GT-AG (canonical)')
+    expect(plus.strand).toBeUndefined()
+    const minus = formatJunctionTooltip(
+      { ...junction('splitBack'), motif: 2, strand: 0 },
+      [],
+    )
+    expect(minus.motif).toBe('GT-AG (canonical)')
+    expect(minus.strand).toBeUndefined()
+    const nonCanon = formatJunctionTooltip(
+      {
+        ...junction('splitBack'),
+        motif: SPLICE_MOTIF_NON_CANONICAL,
+        strand: 0,
+      },
+      [],
+    )
+    expect(nonCanon.motif).toBe('non-canonical')
+    expect(nonCanon.strand).toBeUndefined()
+    expect(
+      formatJunctionTooltip(
+        { ...junction('splitInvLL'), motif: SPLICE_MOTIF_UNKNOWN, strand: 0 },
+        [],
+      ).motif,
+    ).toBeUndefined()
+  })
 })
 
 describe('a strand vote', () => {

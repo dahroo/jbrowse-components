@@ -285,4 +285,69 @@ describe('splice motifs', () => {
     )
     expect(spliceMotifLabel(SPLICE_MOTIF_UNKNOWN)).toBeUndefined()
   })
+
+  test('splitBack reads outside its arc, splitForward inside, inversions and interchrom none', () => {
+    // Reference starting at 1000:
+    // - span [1004, 1016):
+    //   - outside: [1002, 1004) = AG, [1016, 1018) = GT  -> GT-AG (+) = 1
+    //   - inside:  [1004, 1006) = GT, [1014, 1016) = AG  -> GT-AG (+) = 1
+    const ref = { sequence: 'CCAGGTAAAATAAAAGGTCC', start: 1000 }
+    // [1002,1004) = AC, [1004,1006) = GT, [1014,1016) = AG, [1016,1018) = CT
+    const backRef = { sequence: 'CCACGTAAAATAAAAGCTCC', start: 1000 }
+    const nonCanonBackRef = { sequence: 'CCGGGTAAAATAAAAGAACC', start: 1000 }
+    const nonCanonForwardRef = { sequence: 'CCAGCCAAAATAAACTGTCC', start: 1000 }
+    const run = (
+      splitClass: number,
+      reference: typeof ref,
+      partnerRefName = '',
+      filter: { minReads: number; nonCanonical?: 'exclude' | 'only' } = {
+        minReads: 0,
+      },
+    ) => [
+      ...mergeJunctions(
+        [
+          {
+            refName: 'chr1',
+            data: computeJunctions([], reference, [
+              {
+                start: 1004,
+                end: 1016,
+                splitClass,
+                n: 3,
+                partnerRefName,
+                startFoot: partnerRefName ? 1 : 0,
+                endFoot: partnerRefName ? -1 : 0,
+              },
+            ]),
+          },
+        ],
+        filter,
+      ).values(),
+    ]
+
+    expect(run(splitClassCode('splitBack'), ref)[0]!.motif).toBe(1)
+    expect(run(splitClassCode('splitBack'), backRef)[0]!.motif).toBe(2)
+    expect(run(splitClassCode('splitBack'), nonCanonBackRef)[0]!.motif).toBe(
+      SPLICE_MOTIF_NON_CANONICAL,
+    )
+    expect(
+      run(splitClassCode('splitBack'), nonCanonBackRef, '', {
+        minReads: 0,
+        nonCanonical: 'exclude',
+      }),
+    ).toEqual([])
+    expect(run(splitClassCode('splitForward'), ref)[0]!.motif).toBe(1)
+    expect(
+      run(splitClassCode('splitForward'), nonCanonForwardRef)[0]!.motif,
+    ).toBe(SPLICE_MOTIF_NON_CANONICAL)
+    expect(run(splitClassCode('splitInvLL'), ref)[0]!.motif).toBe(
+      SPLICE_MOTIF_UNKNOWN,
+    )
+    expect(run(splitClassCode('splitInvRR'), ref)[0]!.motif).toBe(
+      SPLICE_MOTIF_UNKNOWN,
+    )
+    expect(run(splitClassCode('splitBack'), ref, 'chr2')[0]!.motif).toBe(
+      SPLICE_MOTIF_UNKNOWN,
+    )
+  })
 })

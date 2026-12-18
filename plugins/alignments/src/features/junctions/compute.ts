@@ -1,7 +1,14 @@
 import { SAM_FLAG_SECONDARY, SV_INDEL_MIN_BP } from '@jbrowse/cigar-utils'
 
-import { GAP_DELETION_CODE } from './junctionClass.ts'
-import { DINUCLEOTIDE_UNKNOWN, spliceMotifDinucleotides } from './motif.ts'
+import { GAP_DELETION_CODE, splitClassCode } from './junctionClass.ts'
+import {
+  DINUCLEOTIDE_UNKNOWN,
+  backSpliceMotifDinucleotides,
+  spliceMotifDinucleotides,
+} from './motif.ts'
+
+const SPLIT_BACK_CODE = splitClassCode('splitBack')
+const SPLIT_FORWARD_CODE = splitClassCode('splitForward')
 
 import type { SplitJunction } from './splitJunctions.ts'
 import type { CoverageGap } from '@jbrowse/alignments-core'
@@ -90,12 +97,14 @@ export function gapDeletionJunctions(
 // are `mergeJunctions`', once every region has contributed what it saw.
 //
 // Split-read junctions arrive already counted (`computeSplitJunctions`) and
-// ship after the skip gaps' with their class in `junctionSplitClass`; they read no
-// motif. A join to another reference ships, in the partner lanes beside the
-// rest, its index, its partner's refName as the SA tag spells it, which only
-// the main thread can name canonically, and its feet; its depth is the one at
-// the foot this region holds. Joins are rare, so a spliced region ships three
-// empty lanes.
+// ship after the skip gaps' with their class in `junctionSplitClass`. Within
+// one reference, a duplication-type split reads its splice motif outside the
+// arc and a deletion-type split inside; inversions, gap deletions and joins
+// between references read none. A join to another reference ships, in the
+// partner lanes beside the rest, its index, its partner's refName as the SA tag
+// spells it, which only the main thread can name canonically, and its feet; its
+// depth is the one at the foot this region holds. Joins are rare, so a spliced
+// region ships three empty lanes.
 export function computeJunctions(
   gaps: CoverageGap[],
   reference?: JunctionReference,
@@ -164,11 +173,29 @@ export function computeJunctions(
     i++
   }
   for (const j of splitJunctions ?? []) {
+    const { donor, acceptor } =
+      !reference || j.partnerRefName
+        ? { donor: DINUCLEOTIDE_UNKNOWN, acceptor: DINUCLEOTIDE_UNKNOWN }
+        : j.splitClass === SPLIT_BACK_CODE
+          ? backSpliceMotifDinucleotides(
+              j.start,
+              j.end,
+              reference.sequence,
+              reference.start,
+            )
+          : j.splitClass === SPLIT_FORWARD_CODE
+            ? spliceMotifDinucleotides(
+                j.start,
+                j.end,
+                reference.sequence,
+                reference.start,
+              )
+            : { donor: DINUCLEOTIDE_UNKNOWN, acceptor: DINUCLEOTIDE_UNKNOWN }
     junctionX1[i] = j.start
     junctionX2[i] = j.end
     junctionCounts[i] = j.n
-    junctionDonors[i] = DINUCLEOTIDE_UNKNOWN
-    junctionAcceptors[i] = DINUCLEOTIDE_UNKNOWN
+    junctionDonors[i] = donor
+    junctionAcceptors[i] = acceptor
     junctionSplitClass[i] = j.splitClass
     junctionDepths[i] =
       depths && j.splitClass !== GAP_DELETION_CODE

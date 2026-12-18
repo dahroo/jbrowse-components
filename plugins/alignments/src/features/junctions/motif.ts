@@ -155,3 +155,18 @@ export function spliceMotifDinucleotides(
         acceptor: dinucleotideAt(end - 2 - sequenceStart, sequence),
       }
 }
+
+// A duplication-type split (back-splice) spans the circle's exons, so its donor
+// sits at [end, end + 2) and its acceptor at [start - 2, start), outside the
+// arc. Each end is unknown when it lies outside the fetched window.
+export function backSpliceMotifDinucleotides(
+  start: number,
+  end: number,
+  sequence: string,
+  sequenceStart: number,
+) {
+  return {
+    donor: dinucleotideAt(end - sequenceStart, sequence),
+    acceptor: dinucleotideAt(start - 2 - sequenceStart, sequence),
+  }
+}
