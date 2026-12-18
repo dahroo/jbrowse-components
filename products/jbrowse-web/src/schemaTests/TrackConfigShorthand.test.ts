@@ -108,3 +108,18 @@ test('the flat scale string inside the channel fails the load, naming the object
     hydrate('FeatureTrack', { encoding: { color: { scale: 'ordinal' } } }),
   ).toThrow('write encoding.color.scale: { "type": "ordinal" }')
 })
+
+test('an undeclared member inside a channel warns and drops instead of failing the track', () => {
+  const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const conf = hydrate('FeatureTrack', {
+      encoding: { color: { field: 'type', scheem: 'tableau' } },
+    })
+    expect(colorOf(conf, 'LinearBasicDisplay')).toEqual({ field: 'type' })
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('encoding.color.scheem'),
+    )
+  } finally {
+    warnSpy.mockRestore()
+  }
+})

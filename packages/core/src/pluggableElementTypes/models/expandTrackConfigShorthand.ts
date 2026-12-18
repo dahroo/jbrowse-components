@@ -7,7 +7,7 @@ import {
   getConfigurationSchemaMetadata,
 } from '../../configuration/schemaRegistry.ts'
 import { isBareConfigurationSchemaType } from '../../configuration/schemaTypes.ts'
-import { slotValueRefusal } from '../../configuration/slotFacade.ts'
+import { slotValueRefusalDetail } from '../../configuration/slotFacade.ts'
 import {
   isDottedMemberPath,
   membersDeclaredBy,
@@ -99,6 +99,26 @@ function namespaceMembers(
     : undefined
 }
 
+function withoutUndeclaredPath(
+  obj: Record<string, unknown>,
+  path: readonly string[],
+): Record<string, unknown> {
+  const [head, ...rest] = path
+  if (head === undefined) {
+    return obj
+  }
+  const child = obj[head]
+  const { [head]: _dropped, ...others } = obj
+  if (rest.length === 0) {
+    return others
+  }
+  if (!isPlainObject(child)) {
+    return obj
+  }
+  const next = withoutUndeclaredPath(child, rest)
+  return Object.keys(next).length === 0 ? others : { ...obj, [head]: next }
+}
+
 /**
  * What one display would do with a shorthand setting: the members it would
  * write, or why it will not take it, and for a namespace the members of the
@@ -138,10 +158,65 @@ function verdictOf(
   if (!members || Object.keys(members).length === 0) {
     return undefined
   }
-  const refusal = Object.entries(members)
-    .map(([name, member]) => slotValueRefusal(schema, name, member))
-    .find(reason => reason !== undefined)
-  return refusal === undefined ? { members, declares } : { refusal, declares }
+  const details = Object.entries(members)
+    .map(([name, member]) => slotValueRefusalDetail(schema, name, member))
+    .filter((r): r is NonNullable<typeof r> => r !== undefined)
+  if (details.length === 0) {
+    return { members, declares }
+  }
+  return {
+    refusal: details[0]!.reason,
+    declares,
+    undeclaredPaths:
+      !retired && details.every(d => d.takesObject)
+        ? details.flatMap(d => d.undeclaredPaths)
+        : undefined,
+  }
+}
+
+function evaluateSetting(
+  key: string,
+  value: unknown,
+  displaySchemas: ReadonlyMap<string, AnyConfigurationSchemaType>,
+) {
+  const verdicts = [...displaySchemas].flatMap(([name, schema]) => {
+    const verdict = verdictOf(schema, key, value)
+    return verdict ? [{ name, ...verdict }] : []
+  })
+  return {
+    verdicts,
+    targets: verdicts.filter(v => v.members),
+    refusals: verdicts.filter(v => v.refusal !== undefined),
+    split: verdicts.filter(v => v.declares),
+  }
+}
+
+function hasPath(obj: unknown, path: readonly string[]): boolean {
+  let cur: unknown = obj
+  for (const part of path) {
+    if (!isPlainObject(cur) || !(part in cur)) {
+      return false
+    }
+    cur = cur[part]
+  }
+  return cur !== undefined
+}
+
+function commonUndeclaredPaths(
+  refusals: ReturnType<typeof evaluateSetting>['refusals'],
+  targets: ReturnType<typeof evaluateSetting>['targets'],
+  key: string,
+): string[] {
+  const objectRefusals = refusals.filter(v => v.undeclaredPaths !== undefined)
+  if (objectRefusals.length === 0) {
+    return []
+  }
+  const first = objectRefusals[0]!.undeclaredPaths!
+  return first.filter(
+    p =>
+      objectRefusals.every(v => v.undeclaredPaths!.includes(p)) &&
+      !targets.some(t => hasPath(t.members, [key, ...p.split('.')])),
+  )
 }
 
 /**
@@ -151,9 +226,9 @@ function verdictOf(
  * maps a field, and a spelling a display retired reaches that display as the
  * members it became. A namespace's object splits by member, so each display
  * gets the members its namespace declares. `reached` names the displays each
- * key went to. A key, or a namespace member, no display knows is an
- * `unknownKeys` entry, and one every display that knows it refuses a
- * `refused` entry carrying each reason.
+ * key went to. A key, namespace member, or closed sub-schema member no
+ * display declares is an `unknownKeys` entry, and one every candidate display
+ * still refuses a `refused` entry carrying each reason.
  */
 export function collectDisplayOverrides(
   displaySettings: Record<string, unknown>,
@@ -162,17 +237,54 @@ export function collectDisplayOverrides(
   const overrides = new Map<string, Record<string, unknown>>()
   const reached = new Map<string, string[]>()
   const unknownKeys: string[] = []
+  const pushUnknown = (k: string) => {
+    if (!unknownKeys.includes(k)) {
+      unknownKeys.push(k)
+    }
+  }
   const refused: { key: string; reasons: string[] }[] = []
   for (const [key, value] of Object.entries(displaySettings)) {
-    const verdicts = [...displaySchemas].flatMap(([name, schema]) => {
-      const verdict = verdictOf(schema, key, value)
-      return verdict ? [{ name, ...verdict }] : []
-    })
-    const targets = verdicts.filter(v => v.members)
-    const refusals = verdicts.filter(v => v.refusal !== undefined)
-    const split = verdicts.filter(v => v.declares)
+    let currentValue: unknown = value
+    let evalResult = evaluateSetting(key, currentValue, displaySchemas)
+    let strippedAll = false
+    if (evalResult.refusals.length > 0 && isPlainObject(value)) {
+      const common = commonUndeclaredPaths(
+        evalResult.refusals,
+        evalResult.targets,
+        key,
+      )
+      if (common.length > 0) {
+        let cleaned: Record<string, unknown> = value
+        for (const path of common) {
+          cleaned = withoutUndeclaredPath(cleaned, path.split('.'))
+        }
+        if (
+          Object.keys(value).length > 0 &&
+          Object.keys(cleaned).length === 0
+        ) {
+          for (const path of common) {
+            pushUnknown(`${key}.${path}`)
+          }
+          strippedAll = true
+        } else {
+          const retry = evaluateSetting(key, cleaned, displaySchemas)
+          if (retry.targets.length > 0 || retry.refusals.length === 0) {
+            for (const path of common) {
+              pushUnknown(`${key}.${path}`)
+            }
+            currentValue = cleaned
+            evalResult = retry
+          }
+        }
+      }
+    }
+    if (strippedAll) {
+      reached.set(key, [])
+      continue
+    }
+    const { verdicts, targets, refusals, split } = evalResult
     if (verdicts.length === 0) {
-      unknownKeys.push(key)
+      pushUnknown(key)
     } else if (targets.length === 0 && refusals.length > 0) {
       refused.push({
         key,
@@ -180,21 +292,17 @@ export function collectDisplayOverrides(
       })
     }
     if (
-      isPlainObject(value) &&
+      isPlainObject(currentValue) &&
       split.length > 0 &&
       !targets.some(t => !t.declares)
     ) {
       const declared = split.flatMap(v => v.declares ?? [])
-      unknownKeys.push(
-        ...leafPaths(value)
-          .filter(
-            leaf =>
-              !declared.some(
-                path => leaf === path || leaf.startsWith(`${path}.`),
-              ),
-          )
-          .map(leaf => `${key}.${leaf}`),
-      )
+      for (const leaf of leafPaths(currentValue).filter(
+        leaf =>
+          !declared.some(path => leaf === path || leaf.startsWith(`${path}.`)),
+      )) {
+        pushUnknown(`${key}.${leaf}`)
+      }
     }
     for (const { name, members } of targets) {
       overrides.set(

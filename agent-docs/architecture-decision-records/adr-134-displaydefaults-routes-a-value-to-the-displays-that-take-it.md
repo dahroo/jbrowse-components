@@ -35,7 +35,9 @@ type or creates the sub-schema, and answers the reason or nothing.
 
 **A value no declaring display takes fails the load**, naming the key and
 each display's reason, where it used to fail on the first display's create.
-A key no display declares still only warns.
+A key no display declares still only warns, and a member inside a value that
+candidate displays refuse only as undeclared warns and is dropped so the rest
+still routes.
 
 **The validator agrees.** `displayDefaults` in the generated JSON schema is a
 closed object whose each key is an `anyOf` of `$defs/<Display>Slots/properties/<key>`

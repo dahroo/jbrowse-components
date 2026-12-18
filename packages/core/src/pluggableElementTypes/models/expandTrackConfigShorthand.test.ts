@@ -302,13 +302,82 @@ describe('a namespace inside a namespace splits by member too', () => {
     expect(unknownKeys).toEqual([])
   })
 
-  test('a channel inside a namespace is still taken or refused whole', () => {
+  test('a channel inside a namespace is still taken or refused whole on a value error', () => {
     const { overrides, refused } = collectDisplayOverrides(
-      { rows: { color: { field: 'x', undeclared: 'y' } } },
+      { rows: { color: { field: 123 } } },
       nestedSchemas,
     )
     expect(overrides.get('NestedGridDisplay')).toBeUndefined()
     expect(refused.map(r => r.key)).toEqual(['rows'])
+  })
+
+  test('an undeclared member inside a channel warns and drops instead of refusing', () => {
+    const { overrides, unknownKeys, refused } = collectDisplayOverrides(
+      { rows: { color: { field: 'x', undeclared: 'y' } } },
+      nestedSchemas,
+    )
+    expect(overrides.get('NestedGridDisplay')).toEqual({
+      rows: { color: { field: 'x' } },
+    })
+    expect(unknownKeys).toEqual(['rows.color.undeclared'])
+    expect(refused).toEqual([])
+  })
+
+  test('both a namespace unknown member and a channel undeclared member warn cleanly together', () => {
+    const { overrides, unknownKeys, refused } = collectDisplayOverrides(
+      {
+        rows: {
+          axis: { tree: false, gird: true },
+          color: { field: 'x', scheem: 'tableau' },
+        },
+      },
+      nestedSchemas,
+    )
+    expect(overrides.get('NestedGridDisplay')).toEqual({
+      rows: { axis: { tree: false }, color: { field: 'x' } },
+    })
+    expect(overrides.get('NestedGridlessDisplay')).toEqual({
+      rows: { axis: { tree: false } },
+    })
+    expect(unknownKeys).toEqual(['rows.color.scheem', 'rows.axis.gird'])
+    expect(refused).toEqual([])
+  })
+
+  test('an undeclared member beside a bad value still refuses the value', () => {
+    const { overrides, refused } = collectDisplayOverrides(
+      { color: { scale: 'linear', scheem: 'tableau' } },
+      displaySchemas,
+    )
+    expect(overrides.size).toBe(0)
+    expect(refused.map(r => r.key)).toEqual(['color'])
+  })
+
+  test('a member declared by one candidate display and invalid there still refuses', () => {
+    const conflictSchemas = new Map<string, AnyConfigurationSchemaType>([
+      ['ColorA', ConfigurationSchema('ColorA', { color: Channel })],
+      [
+        'ColorB',
+        ConfigurationSchema('ColorB', {
+          color: ConfigurationSchema(
+            'ChannelWithScale',
+            {
+              field: { type: 'string', defaultValue: '' },
+              scheem: {
+                type: 'maybeStringEnum',
+                model: types.enumeration('Scheem', ['viridis']),
+              },
+            },
+            { writes: 'whole', closed: true },
+          ),
+        }),
+      ],
+    ])
+    const { overrides, refused } = collectDisplayOverrides(
+      { color: { field: 'x', scheem: 'tableau' } },
+      conflictSchemas,
+    )
+    expect(overrides.size).toBe(0)
+    expect(refused.map(r => r.key)).toEqual(['color'])
   })
 })
 

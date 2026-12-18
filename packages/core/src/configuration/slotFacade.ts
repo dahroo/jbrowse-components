@@ -3,6 +3,7 @@ import { asModelType, getSnapshot } from '@jbrowse/mobx-state-tree'
 import { deepEqual } from '../util/deepEqual.ts'
 import { getEnumerationValues } from '../util/mst-reflection.ts'
 import { getEnv } from '../util/mstUtils.ts'
+import { isPlainObject } from '../util/objectUtils.ts'
 import { slotDefinitionRefusal } from './configurationSlot.ts'
 import { setConf } from './getConf.ts'
 import {
@@ -18,6 +19,7 @@ import {
   createAtPath,
   preProcessSnapshotWith,
   refusingUndeclaredKeys,
+  stripUndeclaredMembers,
 } from './snapshotPreprocess.ts'
 
 import type PluginManager from '../PluginManager.ts'
@@ -25,6 +27,7 @@ import type {
   ConfigSlotDefinition,
   ConfigSlotType,
 } from './configurationSlot.ts'
+import type { ConfigurationSchemaMetadata } from './schemaRegistry.ts'
 import type { AnyConfigurationModel } from './types.ts'
 import type { IAnyType } from '@jbrowse/mobx-state-tree'
 
@@ -51,28 +54,21 @@ export function isConfigurationSlot(
   return !!slotDefinition(node, slotName)
 }
 
-/**
- * Why a config of type `schema` cannot hold `value` at `key`, or undefined
- * when it can: the schema's own lift first, then the slot's type, or a
- * sub-schema's lift and checks. Also undefined for a key the schema does not
- * declare, which is a question for its caller.
- */
-export function slotValueRefusal(
-  schema: IAnyType,
+export interface SlotValueRefusal {
+  reason: string
+  undeclaredOnly: boolean
+  undeclaredPaths: string[]
+  takesObject: boolean
+}
+
+function trySlotRefusal(
+  meta: ConfigurationSchemaMetadata,
+  subSchema: IAnyType | undefined,
+  slotType: IAnyType | undefined,
+  entry: unknown,
   key: string,
   value: unknown,
 ): string | undefined {
-  const meta = getConfigurationSchemaMetadata(schema)
-  const entry = meta && declaredMember(meta.definition, key)
-  if (!meta || entry === undefined) {
-    return undefined
-  }
-  const subSchema: IAnyType | undefined = isConfigurationSchemaType(entry)
-    ? entry
-    : undefined
-  // the slot's own property type, built once with the schema: what `setSlot`
-  // checks a write against
-  const slotType = asModelType(schema)?.properties[key]
   try {
     const lifted = refusingUndeclaredKeys(
       () => preProcessSnapshotWith(meta, { [key]: value })[key],
@@ -86,6 +82,100 @@ export function slotValueRefusal(
   } catch (e) {
     return e instanceof Error ? e.message : String(e)
   }
+}
+
+/**
+ * Like `slotValueRefusal`, plus whether the refusal is strictly for
+ * undeclared object member(s) inside a sub-schema (with their dotted paths
+ * relative to `value`).
+ */
+export function slotValueRefusalDetail(
+  schema: IAnyType,
+  key: string,
+  value: unknown,
+): SlotValueRefusal | undefined {
+  const meta = getConfigurationSchemaMetadata(schema)
+  const entry = meta && declaredMember(meta.definition, key)
+  if (!meta || entry === undefined) {
+    return undefined
+  }
+  const subSchema: IAnyType | undefined = isConfigurationSchemaType(entry)
+    ? entry
+    : undefined
+  const slotType = asModelType(schema)?.properties[key]
+  const reason = trySlotRefusal(meta, subSchema, slotType, entry, key, value)
+  if (reason === undefined) {
+    return undefined
+  }
+  if (!subSchema || !isPlainObject(value)) {
+    return {
+      reason,
+      undeclaredOnly: false,
+      undeclaredPaths: [],
+      takesObject: !!subSchema,
+    }
+  }
+  try {
+    const lifted = preProcessSnapshotWith(
+      meta,
+      { [key]: value },
+      { routesUndeclared: true },
+    )[key]
+    const { snapshot: cleanedValue, undeclared } = stripUndeclaredMembers(
+      subSchema,
+      lifted,
+    )
+    if (undeclared.length === 0) {
+      return {
+        reason,
+        undeclaredOnly: false,
+        undeclaredPaths: [],
+        takesObject: true,
+      }
+    }
+    const cleanReason = trySlotRefusal(
+      meta,
+      subSchema,
+      slotType,
+      entry,
+      key,
+      cleanedValue,
+    )
+    return cleanReason === undefined
+      ? {
+          reason,
+          undeclaredOnly: true,
+          undeclaredPaths: undeclared,
+          takesObject: true,
+        }
+      : {
+          reason: cleanReason,
+          undeclaredOnly: false,
+          undeclaredPaths: undeclared,
+          takesObject: true,
+        }
+  } catch {
+    return {
+      reason,
+      undeclaredOnly: false,
+      undeclaredPaths: [],
+      takesObject: true,
+    }
+  }
+}
+
+/**
+ * Why a config of type `schema` cannot hold `value` at `key`, or undefined
+ * when it can: the schema's own lift first, then the slot's type, or a
+ * sub-schema's lift and checks. Also undefined for a key the schema does not
+ * declare, which is a question for its caller.
+ */
+export function slotValueRefusal(
+  schema: IAnyType,
+  key: string,
+  value: unknown,
+): string | undefined {
+  return slotValueRefusalDetail(schema, key, value)?.reason
 }
 
 /**

@@ -1,17 +1,17 @@
 {
   "main": {
-    "bytes": 8602449,
+    "bytes": 8609862,
     "uiBytes": 2395032,
     "modules": 2223
   },
   "worker": {
-    "bytes": 5914266,
+    "bytes": 5921670,
     "uiBytes": 570814,
     "modules": 1337
   },
-  "mainKb": 8401,
+  "mainKb": 8408,
   "mainUiKb": 2339,
-  "workerKb": 5776,
+  "workerKb": 5783,
   "workerUiKb": 557,
   "uiSavedKb": 1781
 }

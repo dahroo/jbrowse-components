@@ -728,3 +728,61 @@ export function preProcessConfigSnapshot(type: IAnyType, snapshot: unknown) {
     ? refusingUndeclaredKeys(() => preProcessSnapshotWith(schema, snapshot))
     : (snapshot as Record<string, unknown>)
 }
+
+/**
+ * Strip undeclared keys from a plain-object config snapshot across closed
+ * schemas and nested sub-schemas without warning, returning the cleaned
+ * snapshot and the dotted undeclared paths relative to `path`.
+ */
+export function stripUndeclaredMembers(
+  type: IAnyType,
+  snapshot: unknown,
+  path: readonly string[] = [],
+): { snapshot: unknown; undeclared: string[] } {
+  const meta = getConfigurationSchemaMetadata(type)
+  if (!meta || !isPlainObject(snapshot)) {
+    return { snapshot, undeclared: [] }
+  }
+  const processed = preProcessSnapshotWith(meta, snapshot, {
+    routesUndeclared: true,
+    at: path.join('.'),
+  })
+  if (!isPlainObject(processed) || !isOwnSnapshot(meta, processed)) {
+    return { snapshot, undeclared: [] }
+  }
+  const declared = new Set(declaredKeys(meta))
+  const undeclared: string[] = []
+  let out: Record<string, unknown> | undefined
+  const ensureCopy = () => {
+    out ??= { ...processed }
+    return out
+  }
+  for (const [k, v] of Object.entries(processed)) {
+    if (!declared.has(k) && !COMMENT_KEY.test(k)) {
+      if (meta.options.closed) {
+        undeclared.push([...path, k].join('.'))
+        delete ensureCopy()[k]
+      }
+      continue
+    }
+    const entry = declaredMember(meta.definition, k)
+    if (isBareConfigurationSchemaType(entry) && v !== undefined && v !== null) {
+      const child = stripUndeclaredMembers(entry, v, [...path, k])
+      if (child.undeclared.length > 0) {
+        undeclared.push(...child.undeclared)
+        const copy = ensureCopy()
+        if (
+          isPlainObject(child.snapshot) &&
+          Object.keys(child.snapshot).length === 0
+        ) {
+          delete copy[k]
+        } else {
+          copy[k] = child.snapshot
+        }
+      }
+    }
+  }
+  return undeclared.length > 0
+    ? { snapshot: out ?? processed, undeclared }
+    : { snapshot, undeclared: [] }
+}
