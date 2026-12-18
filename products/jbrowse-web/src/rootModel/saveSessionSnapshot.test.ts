@@ -136,3 +136,85 @@ test('an earlier write landing does not count a later failed one as saved', asyn
   expect(written().at(-1)).toEqual({ name: 'renamed', edited: true })
   expect(written()).toHaveLength(3)
 })
+
+function makeLaunchRoot() {
+  const pluginManager = new PluginManager(corePlugins.map(P => new P()))
+  pluginManager.createPluggableElements()
+  pluginManager.configure()
+  const root = rootModelFactory({ pluginManager, sessionModelFactory }).create({
+    jbrowse: {
+      configuration: { rpc: { defaultDriver: 'MainThreadRpcDriver' } },
+    },
+  })
+  root.setSession({
+    name: 'booted',
+    views: [
+      {
+        id: 'v1',
+        type: 'LinearGenomeView',
+        displayName: 'initial',
+        launch: { assembly: 'volvox' },
+      },
+      {
+        id: 'v2',
+        type: 'LinearGenomeView',
+        displayName: 'second',
+        launch: { assembly: 'volvox' },
+      },
+    ],
+  })
+  roots.push(root)
+  return root
+}
+
+test('clearing a view launch after boot stays unedited until a later change', async () => {
+  const root = makeLaunchRoot()
+  const v1 = root.session!.views[0] as {
+    setDisplayName: (name: string) => void
+    setLaunch: (launch: unknown) => void
+  }
+  await save(root)
+  v1.setDisplayName('loaded')
+  v1.setLaunch(undefined)
+  await save(root)
+  v1.setDisplayName('moved')
+  await save(root)
+  expect(written()).toEqual([
+    { name: 'booted', edited: false },
+    { name: 'booted', edited: false },
+    { name: 'booted', edited: true },
+  ])
+})
+
+test('a write that also changes another view or top-level session field counts as edited', async () => {
+  const rootA = makeLaunchRoot()
+  const a1 = rootA.session!.views[0] as {
+    setDisplayName: (name: string) => void
+    setLaunch: (launch: unknown) => void
+  }
+  const a2 = rootA.session!.views[1] as {
+    setDisplayName: (name: string) => void
+  }
+  await save(rootA)
+  a1.setLaunch(undefined)
+  a2.setDisplayName('touched')
+  await save(rootA)
+  expect(written().at(-1)).toEqual({ name: 'booted', edited: true })
+
+  const rootB = makeLaunchRoot()
+  const b1 = rootB.session!.views[0] as {
+    setLaunch: (launch: unknown) => void
+  }
+  await save(rootB)
+  b1.setLaunch(undefined)
+  rootB.renameCurrentSession('renamed')
+  await save(rootB)
+  expect(written().at(-1)).toEqual({ name: 'renamed', edited: true })
+
+  const b2 = rootB.session!.views[1] as {
+    setLaunch: (launch: unknown) => void
+  }
+  b2.setLaunch(undefined)
+  await save(rootB)
+  expect(written().at(-1)).toEqual({ name: 'renamed', edited: true })
+})

@@ -78,6 +78,80 @@ interface SnapshotWrite {
   landed: boolean
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Structural equality with reference short-circuiting: unchanged MST subtrees
+// compare equal in O(1), while postProcessSnapshot wrappers that return a
+// fresh object with identical contents still count as unchanged.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => sameValue(v, b[i]))
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a)
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every(k => k in b && sameValue(a[k], b[k]))
+    )
+  }
+  return false
+}
+
+// Whether every change between two session snapshots is inside views whose
+// `launch` was cleared in `next` (a slow launch finishing after the boot
+// write).
+function onlyLaunchCleared(prev: unknown, next: unknown) {
+  if (!isRecord(prev) || !isRecord(next)) {
+    return false
+  }
+  const prevKeys = Object.keys(prev)
+  if (prevKeys.length !== Object.keys(next).length) {
+    return false
+  }
+  for (const key of prevKeys) {
+    if (
+      key !== 'views' &&
+      (!(key in next) || !sameValue(prev[key], next[key]))
+    ) {
+      return false
+    }
+  }
+  const prevViews = prev.views
+  const nextViews = next.views
+  if (
+    !Array.isArray(prevViews) ||
+    !Array.isArray(nextViews) ||
+    prevViews.length !== nextViews.length
+  ) {
+    return false
+  }
+  let cleared = false
+  for (let i = 0; i < prevViews.length; i++) {
+    const p = prevViews[i]
+    const n = nextViews[i]
+    if (sameValue(p, n)) {
+      continue
+    }
+    if (
+      !isRecord(p) ||
+      !isRecord(n) ||
+      p.id !== n.id ||
+      p.type !== n.type ||
+      p.launch === undefined ||
+      n.launch !== undefined
+    ) {
+      return false
+    }
+    cleared = true
+  }
+  return cleared
+}
+
 // Per session node, its latest snapshot write. MST hands back the same snapshot
 // object until something changes, so identity is the test.
 const snapshotWrites = new WeakMap<object, SnapshotWrite>()
@@ -89,11 +163,10 @@ const snapshotWrites = new WeakMap<object, SnapshotWrite>()
  *
  * The first write of a session node is of the state it booted in, and marks a
  * new row unedited: the recent lists leave it out and the pruner clears it, but
- * its `local-` URL still resolves in another tab meanwhile. Any later write is
- * of a change, and marks the row edited for good — including a launch that
- * lands after the first tick, which a "views settled" gate could not exclude
- * without hiding real edits
- * (ideas/ready/a-slow-launch-lists-an-untouched-session.md).
+ * its `local-` URL still resolves in another tab meanwhile. A later write whose
+ * only changed views are ones whose `launch` was cleared in it also stays
+ * unedited (a slow launch landing after the first tick). Any other write marks
+ * the row edited for good.
  *
  * A snapshot counts as written only once its write lands, so the next attempt
  * retries a failed one (an exceeded quota) rather than skipping it as saved —
@@ -121,7 +194,11 @@ export async function saveSessionSnapshot(
   if (prev?.snap === snap && prev.landed) {
     return undefined
   }
-  const edited = prev?.snap === snap ? prev.edited : prev !== undefined
+  const edited =
+    prev?.snap === snap
+      ? prev.edited
+      : prev !== undefined &&
+        (prev.edited || !onlyLaunchCleared(prev.snap, snap))
   const write = { snap, edited, landed: false }
   snapshotWrites.set(session, write)
   const db = await getSessionDB()
