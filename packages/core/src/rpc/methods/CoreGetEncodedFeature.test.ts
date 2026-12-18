@@ -2,6 +2,7 @@ import { getAdapter } from '../../data_adapters/dataAdapterCache.ts'
 import { asTable } from '../../util/featureTable.ts'
 import createJexlInstance from '../../util/jexl.ts'
 import { featureIndexAt } from '../../util/markEncoding.ts'
+import { originTailId } from '../../util/originCut.ts'
 import SimpleFeature from '../../util/simpleFeature.ts'
 import CoreGetEncodedFeature from './CoreGetEncodedFeature.ts'
 import CoreGetEncodedLayers from './CoreGetEncodedLayers.ts'
@@ -313,4 +314,136 @@ test('a click reads its record back over the record’s first base alone', async
   expect(
     recordReads.mock.calls.map(([{ start, end }]) => [start, end]),
   ).toEqual([[40, 41]])
+})
+
+test('a step-computed field stays on an origin-crossing feature beside the whole record', async () => {
+  const circular = new SimpleFeature({
+    uniqueId: 'region-chrM',
+    refName: 'chrM',
+    start: 0,
+    end: 16_569,
+    type: 'region',
+    is_circular: 'true',
+  })
+  const whole = new SimpleFeature({
+    uniqueId: 'gene',
+    refName: 'chrM',
+    start: 16_000,
+    end: 16_700,
+    name: 'cox1',
+    score: 9,
+    phase: 0,
+    subfeatures: [
+      {
+        uniqueId: 'gene-e1',
+        refName: 'chrM',
+        start: 16_000,
+        end: 16_569,
+        type: 'exon',
+      },
+      {
+        uniqueId: 'gene-e2',
+        refName: 'chrM',
+        start: 16_569,
+        end: 16_700,
+        type: 'exon',
+      },
+    ],
+  })
+  const tailPiece = new SimpleFeature({
+    uniqueId: originTailId('gene'),
+    refName: 'chrM',
+    start: 0,
+    end: 131,
+    name: 'cox1',
+    score: 9,
+    phase: 2,
+    subfeatures: [
+      {
+        uniqueId: `${originTailId('gene')}-e2`,
+        refName: 'chrM',
+        start: 0,
+        end: 131,
+        type: 'exon',
+      },
+    ],
+  })
+  const headPiece = new SimpleFeature({
+    uniqueId: 'gene',
+    refName: 'chrM',
+    start: 16_000,
+    end: 16_569,
+    name: 'cox1',
+    score: 9,
+    phase: 0,
+    subfeatures: [
+      {
+        uniqueId: 'gene-e1',
+        refName: 'chrM',
+        start: 16_000,
+        end: 16_569,
+        type: 'exon',
+      },
+    ],
+  })
+
+  for (const [piece, region] of [
+    [
+      tailPiece,
+      { refName: 'chrM', start: 0, end: 200, assemblyName: 'volvox' },
+    ],
+    [
+      headPiece,
+      { refName: 'chrM', start: 15_900, end: 16_569, assemblyName: 'volvox' },
+    ],
+  ] as const) {
+    jest.mocked(getAdapter).mockResolvedValue({
+      dataAdapter: {
+        getFeatures: () => {},
+        getFeaturesArray: async (
+          _region: unknown,
+          opts?: { wholeAcrossOrigin?: boolean },
+        ) => (opts?.wholeAcrossOrigin ? [circular, whole] : [piece]),
+        getFeatureTable: async () => asTable([piece]),
+        getZoomRange: async () => undefined,
+      },
+    } as unknown as Awaited<ReturnType<typeof getAdapter>>)
+
+    const feature = await new CoreGetEncodedFeature(pluginManager).invoke({
+      sessionId: 's',
+      adapterConfig: { type: 'AnyAdapter' },
+      region,
+      layers: [
+        {
+          encoding: {},
+          lanes: [],
+          transform: [
+            {
+              type: 'formula' as const,
+              expr: "jexl:get(feature,'score') * 2",
+              as: 'twice',
+            },
+          ],
+        },
+      ],
+      layer: 0,
+      featureIndex: 0,
+    })
+
+    expect(feature).toMatchObject({
+      uniqueId: 'gene',
+      start: 16_000,
+      end: 16_700,
+      circularLength: 16_569,
+      phase: 0,
+      twice: 18,
+    })
+    expect(feature?.subfeatures).toHaveLength(2)
+    expect(
+      feature?.subfeatures?.map(s => [s.uniqueId, s.start, s.end]),
+    ).toEqual([
+      ['gene-e1', 16_000, 16_569],
+      ['gene-e2', 16_569, 16_700],
+    ])
+  }
 })

@@ -12,6 +12,7 @@ import { recordAcrossOrigin } from './recordAcrossOrigin.ts'
 
 import type PluginManager from '../../PluginManager.ts'
 import type { EncodedLayersResult } from '../../util/markEncoding.ts'
+import type { SimpleFeatureSerialized } from '../../util/simpleFeature.ts'
 import type { RpcExecuteArgs } from '../RpcRegistry.ts'
 
 export async function executeGetEncodedLayers({
@@ -82,6 +83,24 @@ export async function executeGetEncodedLayers({
   )
 }
 
+function withStepFields(
+  whole: SimpleFeatureSerialized,
+  row: SimpleFeatureSerialized,
+): SimpleFeatureSerialized {
+  const {
+    start: _cutStart,
+    end: _cutEnd,
+    uniqueId: _cutId,
+    subfeatures: _cutSubfeatures,
+    phase: _cutPhase,
+    ...rowFields
+  } = row
+  return {
+    ...whole,
+    ...rowFields,
+  }
+}
+
 export async function executeGetEncodedFeature({
   pluginManager,
   args,
@@ -118,5 +137,7 @@ export async function executeGetEncodedFeature({
       row.uniqueId,
       { ...args.opts, bpPerPx: args.bpPerPx, signal: args.signal },
     ))
-  return read?.crossingOrigin ?? row
+  return row && read?.crossingOrigin
+    ? withStepFields(read.crossingOrigin, row)
+    : row
 }
